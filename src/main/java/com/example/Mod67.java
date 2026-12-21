@@ -1,30 +1,41 @@
 package com.example;
 
 import net.fabricmc.api.ModInitializer;
-
-import net.minecraft.resources.ResourceLocation;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.phys.Vec3;
 
 public class Mod67 implements ModInitializer {
-	public static final String MOD_ID = "mod67";
 
-	// This logger is used to write text to the console and the log file.
-	// It is considered best practice to use your mod id as the logger's name.
-	// That way, it's clear which mod wrote info, warnings, and errors.
-	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    @Override
+    public void onInitialize() {
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+            dispatcher.register(
+                Commands.literal("67").executes(ctx -> {
+                    ServerLevel level = ctx.getSource().getLevel();
+                    Vec3 pos = ctx.getSource().getPosition();
 
-	@Override
-	public void onInitialize() {
-		// This code runs as soon as Minecraft is in a mod-load-ready state.
-		// However, some things (like resources) may still be uninitialized.
-		// Proceed with mild caution.
+                    int count = 5;
+                    for (int i = 0; i < count; i++) {
+                        double angle = 2 * Math.PI * i / count;
+                        double x = pos.x + Math.cos(angle) * 2;
+                        double z = pos.z + Math.sin(angle) * 2;
 
-		LOGGER.info("Hello Fabric world!");
-	}
+                        Cow cow = EntityType.COW.create(level);
+                        if (cow == null) continue;
 
-	public static ResourceLocation id(String path) {
-		return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
-	}
+                        cow.moveTo(x, pos.y, z, level.random.nextFloat() * 360f, 0f);
+                        cow.setCustomName(Component.literal("67"));
+                        cow.setCustomNameVisible(true);
+                        level.addFreshEntity(cow);
+                    }
+                    return 1;
+                })
+            )
+        );
+    }
 }
