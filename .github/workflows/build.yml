@@ -16,3 +16,11 @@ jobs:
         with:
           name: mod-jar
           path: build/libs/*.jar
+      - name: diag
+        if: always()
+        continue-on-error: true
+        run: |
+          J=$(ls build/libs/*.jar | grep -v sources | head -1)
+          echo "JAR=$J"
+          unzip -l "$J" | grep -E "refmap|mixins.json|Dance|Mod67"
+          for r in $(unzip -l "$J" | grep -o '[a-zA-Z0-9_.-]*refmap.json'); do echo "## $r"; unzip -p "$J" "$r"; echo; done
