@@ -16,12 +16,3 @@ jobs:
         with:
           name: mod-jar
           path: build/libs/*.jar
-      - name: diag
-        if: always()
-        continue-on-error: true
-        run: |
-          J=build/libs/mod67-1.0.0.jar
-          unzip -l "$J" | awk '{print $4}' | grep -v '/$' 
-          echo "## client json"; unzip -p "$J" mod67.client.mixins.json; echo
-          echo "## main json"; unzip -p "$J" mod67.mixins.json; echo
-          echo "## fmj"; unzip -p "$J" fabric.mod.json | head -40
