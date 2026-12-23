@@ -20,27 +20,9 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          find / -name '*.jar' -size +4M -not -path '*/hostedtoolcache/*' -not -path '/usr/*' -not -path '/opt/*' 2>/dev/null | head -30
           CP=$(find / -name '*.jar' -size +4M \( -path '*minecraft*' -o -path '*loom-cache*' \) -not -path '*sources*' 2>/dev/null | tr '\n' ':')
-          echo "CP=$CP"
+          for J in $(echo $CP | tr ':' ' '); do unzip -l "$J" 2>/dev/null | grep -E "/(Cow|PolarBear|ZombieModel|AbstractZombieModel|SkeletonModel|SheepModel|PigModel|ZombieRenderState|ChickenModel|WolfModel|VillagerModel)\.class" | awk '{print $4}'; done
           j() { echo "##### $1 $2"; javap -p -cp "$CP" "$1" 2>&1 | grep -E "$2" || true; }
-          j net.minecraft.world.entity.EntityType "create|spawn"
-          j net.minecraft.world.entity.Entity "moveTo|snapTo|setPos\\(|onGround|level\\(\\)"
-          j net.minecraft.core.particles.DustParticleOptions "DustParticleOptions\\("
-          j net.minecraft.world.entity.animal.PolarBear "tand"
-          j net.minecraft.server.level.ServerLevel "sendParticles"
-          j net.minecraft.world.entity.Mob "getJumpControl|getNavigation|setTarget"
-          j net.minecraft.client.renderer.entity.LivingEntityRenderer "."
-          j net.minecraft.client.renderer.entity.state.LivingEntityRenderState "."
-          j net.minecraft.client.renderer.entity.EntityRenderer "extractRenderState|submit|render"
-          j net.minecraft.client.model.EntityModel "."
-          j net.minecraft.client.model.QuadrupedModel "."
-          j net.minecraft.client.model.HumanoidModel "."
-          j net.minecraft.client.model.AbstractZombieModel "."
-          j net.minecraft.client.model.CowModel "."
-          j net.minecraft.client.model.geom.ModelPart "Rot|getChild"
-          j net.minecraft.client.renderer.entity.state.HumanoidRenderState "."
-          j net.minecraft.client.renderer.entity.state.QuadrupedRenderState "."
-          for c in net.minecraft.resources.Identifier net.minecraft.resources.ResourceLocation net.minecraft.world.entity.animal.horse.AbstractHorse net.minecraft.world.entity.animal.equine.AbstractHorse net.minecraft.world.entity.EntitySpawnReason; do javap -p -cp "$CP" $c >/dev/null 2>&1 && echo "EXISTS $c" || echo "MISSING $c"; done
-          j net.minecraft.world.entity.animal.equine.AbstractHorse "tand"
-          j net.minecraft.client.model.animal.cow.CowModel "."
+          for c in net.minecraft.world.entity.animal.polarbear.PolarBear net.minecraft.world.entity.animal.PolarBear; do j $c "tand|class "; done
+          j net.minecraft.client.model.Model "setupAnim|class "
+          j net.minecraft.client.renderer.entity.state.ArmedEntityRenderState "."
