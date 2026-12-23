@@ -20,7 +20,8 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          J=$(ls build/libs/*.jar | grep -v sources | head -1)
-          echo "JAR=$J"
-          unzip -l "$J" | grep -E "refmap|mixins.json|Dance|Mod67"
-          for r in $(unzip -l "$J" | grep -o '[a-zA-Z0-9_.-]*refmap.json'); do echo "## $r"; unzip -p "$J" "$r"; echo; done
+          J=build/libs/mod67-1.0.0.jar
+          unzip -l "$J" | awk '{print $4}' | grep -v '/$' 
+          echo "## client json"; unzip -p "$J" mod67.client.mixins.json; echo
+          echo "## main json"; unzip -p "$J" mod67.mixins.json; echo
+          echo "## fmj"; unzip -p "$J" fabric.mod.json | head -40
