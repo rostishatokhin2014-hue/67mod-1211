@@ -20,12 +20,10 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          J=$(find ~/.gradle -name '*.jar' | grep -i 'minecraft' | grep -iv 'sources\|fabric-loader\|fabric-api\|loom' | head -20)
-          echo "$J"
-          for f in $J; do
-            if unzip -l "$f" 2>/dev/null | grep -q 'AbstractHorse.class'; then
+          for f in $(find . ~/.gradle -name '*.jar' -size +3M 2>/dev/null); do
+            if unzip -l "$f" 2>/dev/null | grep -q 'animal/horse/AbstractHorse.class'; then
               echo "=== $f"
-              javap -cp "$f" -public net.minecraft.world.entity.animal.horse.AbstractHorse | grep -i -E 'stand|rear|eat|angry|setFlag|Flag' 
+              javap -cp "$f" -public net.minecraft.world.entity.animal.horse.AbstractHorse | grep -i -E 'stand|rear|angry|Flag'
               javap -cp "$f" -public net.minecraft.world.entity.animal.PolarBear | grep -i -E 'stand'
               break
             fi
