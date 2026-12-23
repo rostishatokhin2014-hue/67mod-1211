@@ -13,11 +13,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.animal.Cow;
-import net.minecraft.world.entity.animal.PolarBear;
-import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.animal.cow.Cow;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.animal.polarbear.PolarBear;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -162,7 +162,11 @@ public class Mod67 implements ModInitializer {
 
             // Лошади, ослы, ламы и белые медведи встают на дыбы по-настоящему
             if (mob instanceof AbstractHorse horse) {
-                horse.setStanding(first);
+                if (first) {
+                    if (elapsed % BEAT == 0) horse.setStanding(BEAT);
+                } else {
+                    horse.clearStanding();
+                }
             } else if (mob instanceof PolarBear bear) {
                 bear.setStanding(first);
             }
@@ -173,7 +177,7 @@ public class Mod67 implements ModInitializer {
                 ServerLevel level = (ServerLevel) mob.level();
                 Vec3 right = rightVector(nearestYaw(level, mob));
                 Vec3 origin = new Vec3(mob.getX(), mob.getY() + mob.getBbHeight() + 0.5, mob.getZ());
-                drawDigit(level, first ? SIX : SEVEN, origin, right, 0.1, 0.12f, 1.0f, 0.85f, 0.1f);
+                drawDigit(level, first ? SIX : SEVEN, origin, right, 0.1, 0.12f, 0xFFD91A);
             }
             if (elapsed % BEAT == 0) {
                 ((ServerLevel) mob.level()).sendParticles(ParticleTypes.NOTE,
@@ -182,7 +186,7 @@ public class Mod67 implements ModInitializer {
 
             d.ticksLeft--;
             if (d.ticksLeft <= 0) {
-                if (mob instanceof AbstractHorse horse) horse.setStanding(false);
+                if (mob instanceof AbstractHorse horse) horse.clearStanding();
                 if (mob instanceof PolarBear bear) bear.setStanding(false);
                 it.remove();
             }
@@ -242,10 +246,7 @@ public class Mod67 implements ModInitializer {
                 double v = (glyph.length - 1 - r) * px;
                 float hue = (hueBase + (c + r) * 0.035f) % 1f;
                 int rgb = Mth.hsvToRgb(hue, 0.85f, 1.0f);
-                float cr = ((rgb >> 16) & 255) / 255f;
-                float cg = ((rgb >> 8) & 255) / 255f;
-                float cb = (rgb & 255) / 255f;
-                level.sendParticles(new DustParticleOptions(new Vector3f(cr, cg, cb), 1.7f),
+                level.sendParticles(new DustParticleOptions(rgb, 1.7f),
                     origin.x + right.x * u, origin.y + v, origin.z + right.z * u,
                     1, 0, 0, 0, 0);
             }
@@ -253,13 +254,13 @@ public class Mod67 implements ModInitializer {
     }
 
     private void drawDigit(ServerLevel level, String[] glyph, Vec3 origin, Vec3 right, double px,
-                           float unused, float cr, float cg, float cb) {
+                           float unused, int rgb) {
         for (int r = 0; r < glyph.length; r++) {
             for (int c = 0; c < 5; c++) {
                 if (glyph[r].charAt(c) != '#') continue;
                 double u = (c - 2) * px;
                 double v = (glyph.length - 1 - r) * px;
-                level.sendParticles(new DustParticleOptions(new Vector3f(cr, cg, cb), 0.8f),
+                level.sendParticles(new DustParticleOptions(rgb, 0.8f),
                     origin.x + right.x * u, origin.y + v, origin.z + right.z * u,
                     1, 0, 0, 0, 0);
             }
@@ -309,10 +310,10 @@ public class Mod67 implements ModInitializer {
             double x = player.getX() + Math.cos(angle) * 2;
             double z = player.getZ() + Math.sin(angle) * 2;
 
-            Cow cow = EntityType.COW.create(level);
+            Cow cow = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
             if (cow == null) continue;
 
-            cow.moveTo(x, player.getY(), z, level.random.nextFloat() * 360f, 0f);
+            cow.snapTo(x, player.getY(), z, level.random.nextFloat() * 360f, 0f);
             cow.setCustomName(Component.literal("67"));
             cow.setCustomNameVisible(true);
             level.addFreshEntity(cow);

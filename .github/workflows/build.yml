@@ -21,8 +21,7 @@ jobs:
         continue-on-error: true
         run: |
           CP=$(find / -name '*.jar' -size +4M \( -path '*minecraft*' -o -path '*loom-cache*' \) -not -path '*sources*' 2>/dev/null | tr '\n' ':')
-          for J in $(echo $CP | tr ':' ' '); do unzip -l "$J" 2>/dev/null | grep -E "/(Cow|PolarBear|ZombieModel|AbstractZombieModel|SkeletonModel|SheepModel|PigModel|ZombieRenderState|ChickenModel|WolfModel|VillagerModel)\.class" | awk '{print $4}'; done
-          j() { echo "##### $1 $2"; javap -p -cp "$CP" "$1" 2>&1 | grep -E "$2" || true; }
-          for c in net.minecraft.world.entity.animal.polarbear.PolarBear net.minecraft.world.entity.animal.PolarBear; do j $c "tand|class "; done
-          j net.minecraft.client.model.Model "setupAnim|class "
-          j net.minecraft.client.renderer.entity.state.ArmedEntityRenderState "."
+          j() { echo "##### $1"; javap -p -cp "$CP" "$1" 2>&1 | grep -E "$2" || true; }
+          j net.minecraft.client.model.monster.zombie.AbstractZombieModel "class |setupAnim"
+          j net.minecraft.client.model.monster.zombie.ZombieModel "class |setupAnim"
+          j net.minecraft.client.model.monster.skeleton.SkeletonModel "class |setupAnim"

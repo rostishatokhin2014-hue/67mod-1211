@@ -4,7 +4,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 import java.util.List;
 
@@ -12,7 +12,7 @@ import java.util.List;
 public record DancePayload(List<Integer> ids, int duration) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<DancePayload> TYPE =
-        new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("mod67", "dance"));
+        new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("mod67", "dance"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, DancePayload> CODEC = StreamCodec.composite(
         ByteBufCodecs.VAR_INT.apply(ByteBufCodecs.list()), DancePayload::ids,
