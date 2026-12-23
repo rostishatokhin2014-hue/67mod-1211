@@ -12,6 +12,8 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.PolarBear;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
@@ -152,6 +154,13 @@ public class Mod67 implements ModInitializer {
                 mob.swing(first ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
             }
 
+            // Лошади, ослы, ламы и белые медведи встают на задние лапы
+            if (mob instanceof AbstractHorse horse) {
+                horse.setStanding(first);
+            } else if (mob instanceof PolarBear bear) {
+                bear.setStanding(first);
+            }
+
             d.ticksLeft--;
             if (d.ticksLeft <= 0) {
                 finished.add(d);
@@ -165,6 +174,8 @@ public class Mod67 implements ModInitializer {
             mob.setCustomNameVisible(d.oldNameVisible);
             mob.setItemSlot(EquipmentSlot.MAINHAND, d.oldMain);
             mob.setItemSlot(EquipmentSlot.OFFHAND, d.oldOff);
+            if (mob instanceof AbstractHorse horse) horse.setStanding(false);
+            if (mob instanceof PolarBear bear) bear.setStanding(false);
         }
     }
 

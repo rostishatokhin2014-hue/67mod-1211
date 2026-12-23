@@ -16,15 +16,3 @@ jobs:
         with:
           name: mod-jar
           path: build/libs/*.jar
-      - name: diag
-        if: always()
-        continue-on-error: true
-        run: |
-          for f in $(find . ~/.gradle -name '*.jar' -size +3M 2>/dev/null); do
-            if unzip -l "$f" 2>/dev/null | grep -q 'animal/horse/AbstractHorse.class'; then
-              echo "=== $f"
-              javap -cp "$f" -public net.minecraft.world.entity.animal.horse.AbstractHorse | grep -i -E 'stand|rear|angry|Flag'
-              javap -cp "$f" -public net.minecraft.world.entity.animal.PolarBear | grep -i -E 'stand'
-              break
-            fi
-          done
