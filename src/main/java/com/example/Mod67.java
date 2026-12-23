@@ -3,20 +3,21 @@ package com.example;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
-import net.minecraft.core.component.DataComponents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.animal.PolarBear;
 import net.minecraft.world.entity.animal.horse.AbstractHorse;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -30,15 +31,22 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 public class Mod67 implements ModInitializer {
 
     // ===== Настройки =====
-    // Прыжок камеры вверх -> 5 коров
+    // Рывок камеры вверх -> 5 коров
     private static final float SWING_THRESHOLD = 50f;
     private static final int COOLDOWN_TICKS = 40;
     private static final int COW_COUNT = 5;
 
-    // Сообщение "67" в чате -> мобы танцуют
+    // Сообщение "67" в чате -> танец
     private static final double DANCE_RADIUS = 15.0;
-    private static final int DANCE_TICKS = 140; // 7 секунд
-    private static final int BEAT = 6;          // смена "6" / "7" каждые 6 тиков
+    private static final int DANCE_TICKS = 160;   // 8 секунд
+    private static final int BEAT = 6;            // полтакта в тиках (цикл 12 тиков)
+    private static final int MAX_MOB_DIGITS = 14; // сколько мобов получают цифру над головой
+
+    // Пиксельный шрифт 5x7
+    private static final String[] SIX = {
+        ".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."};
+    private static final String[] SEVEN = {
+        "#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."};
 
     // ===== Рывок камеры =====
     private static class State {
@@ -54,26 +62,23 @@ public class Mod67 implements ModInitializer {
     private static class Dance {
         final Mob mob;
         int ticksLeft = DANCE_TICKS;
-        final Component oldName;
-        final boolean oldNameVisible;
-        final ItemStack oldMain;
-        final ItemStack oldOff;
+        Dance(Mob mob) { this.mob = mob; }
+    }
 
-        Dance(Mob mob) {
-            this.mob = mob;
-            this.oldName = mob.getCustomName();
-            this.oldNameVisible = mob.isCustomNameVisible();
-            this.oldMain = mob.getItemBySlot(EquipmentSlot.MAINHAND).copy();
-            this.oldOff = mob.getItemBySlot(EquipmentSlot.OFFHAND).copy();
-        }
+    private static class Show {
+        final ServerPlayer sender;
+        int ticksLeft = DANCE_TICKS;
+        Show(ServerPlayer sender) { this.sender = sender; }
     }
 
     private final Queue<ServerPlayer> pendingTriggers = new ConcurrentLinkedQueue<>();
     private final Map<Mob, Dance> dances = new IdentityHashMap<>();
+    private final List<Show> shows = new ArrayList<>();
 
     @Override
     public void onInitialize() {
-        // Игрок написал "67" в чат
+        PayloadTypeRegistry.playS2C().register(DancePayload.TYPE, DancePayload.CODEC);
+
         ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
             String text = message.signedContent();
             if (text != null && text.trim().equals("67")) {
@@ -87,6 +92,7 @@ public class Mod67 implements ModInitializer {
                 startDance(trigger);
             }
             tickDances();
+            tickShows();
 
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 tickCameraSwing(player);
@@ -104,25 +110,32 @@ public class Mod67 implements ModInitializer {
             m -> m.isAlive() && m.distanceTo(player) <= DANCE_RADIUS
         );
 
-        ItemStack six = new ItemStack(Items.PAPER);
-        six.set(DataComponents.CUSTOM_NAME, Component.literal("6"));
-        ItemStack seven = new ItemStack(Items.PAPER);
-        seven.set(DataComponents.CUSTOM_NAME, Component.literal("7"));
-
+        List<Integer> ids = new ArrayList<>();
         for (Mob mob : mobs) {
             Dance existing = dances.get(mob);
             if (existing != null) {
                 existing.ticksLeft = DANCE_TICKS;
-                continue;
+            } else {
+                dances.put(mob, new Dance(mob));
             }
-            dances.put(mob, new Dance(mob));
-            mob.setItemSlot(EquipmentSlot.MAINHAND, six.copy());
-            mob.setItemSlot(EquipmentSlot.OFFHAND, seven.copy());
+            ids.add(mob.getId());
+        }
+
+        // Крупная "67" перед игроком (перезапускаем, если уже идёт)
+        shows.removeIf(s -> s.sender == player);
+        shows.add(new Show(player));
+
+        // Сообщаем клиентам, каких мобов анимировать
+        DancePayload payload = new DancePayload(ids, DANCE_TICKS);
+        for (ServerPlayer p : level.players()) {
+            if (p.distanceTo(player) <= 64 && ServerPlayNetworking.canSend(p, DancePayload.TYPE)) {
+                ServerPlayNetworking.send(p, payload);
+            }
         }
     }
 
     private void tickDances() {
-        List<Dance> finished = new ArrayList<>();
+        int digitsShown = 0;
         Iterator<Dance> it = dances.values().iterator();
         while (it.hasNext()) {
             Dance d = it.next();
@@ -135,7 +148,6 @@ public class Mod67 implements ModInitializer {
 
             int elapsed = DANCE_TICKS - d.ticksLeft;
             boolean first = (elapsed / BEAT) % 2 == 0;
-            boolean beatStart = elapsed % BEAT == 0;
 
             // Стоим на месте
             mob.getNavigation().stop();
@@ -143,39 +155,114 @@ public class Mod67 implements ModInitializer {
             Vec3 dm = mob.getDeltaMovement();
             mob.setDeltaMovement(0, dm.y, 0);
 
-            // Имя над головой чередуется: 6 / 7
-            mob.setCustomName(Component.literal(first ? "6" : "7"));
-            mob.setCustomNameVisible(true);
-
-            if (beatStart) {
-                // Подпрыгиваем в ритм
+            // Подпрыгиваем в ритм
+            if (elapsed % BEAT == 0) {
                 mob.getJumpControl().jump();
-                // Машем "рукой" (у зомби, скелетов и т.п. видно)
-                mob.swing(first ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
             }
 
-            // Лошади, ослы, ламы и белые медведи встают на задние лапы
+            // Лошади, ослы, ламы и белые медведи встают на дыбы по-настоящему
             if (mob instanceof AbstractHorse horse) {
                 horse.setStanding(first);
             } else if (mob instanceof PolarBear bear) {
                 bear.setStanding(first);
             }
 
+            // Маленькая золотая цифра над головой
+            if (elapsed % 2 == 0 && digitsShown < MAX_MOB_DIGITS) {
+                digitsShown++;
+                ServerLevel level = (ServerLevel) mob.level();
+                Vec3 right = rightVector(nearestYaw(level, mob));
+                Vec3 origin = new Vec3(mob.getX(), mob.getY() + mob.getBbHeight() + 0.5, mob.getZ());
+                drawDigit(level, first ? SIX : SEVEN, origin, right, 0.1, 0.12f, 1.0f, 0.85f, 0.1f);
+            }
+            if (elapsed % BEAT == 0) {
+                ((ServerLevel) mob.level()).sendParticles(ParticleTypes.NOTE,
+                    mob.getX(), mob.getY() + mob.getBbHeight() + 0.2, mob.getZ(), 1, 0.2, 0, 0.2, 1.0);
+            }
+
             d.ticksLeft--;
             if (d.ticksLeft <= 0) {
-                finished.add(d);
+                if (mob instanceof AbstractHorse horse) horse.setStanding(false);
+                if (mob instanceof PolarBear bear) bear.setStanding(false);
                 it.remove();
             }
         }
+    }
 
-        for (Dance d : finished) {
-            Mob mob = d.mob;
-            mob.setCustomName(d.oldName);
-            mob.setCustomNameVisible(d.oldNameVisible);
-            mob.setItemSlot(EquipmentSlot.MAINHAND, d.oldMain);
-            mob.setItemSlot(EquipmentSlot.OFFHAND, d.oldOff);
-            if (mob instanceof AbstractHorse horse) horse.setStanding(false);
-            if (mob instanceof PolarBear bear) bear.setStanding(false);
+    private float nearestYaw(ServerLevel level, Mob mob) {
+        ServerPlayer p = (ServerPlayer) level.getNearestPlayer(mob, 64);
+        return p == null ? 0f : p.getYRot() + 180f;
+    }
+
+    // ---------- Крупная разноцветная "67" из частиц ----------
+
+    private void tickShows() {
+        Iterator<Show> it = shows.iterator();
+        while (it.hasNext()) {
+            Show s = it.next();
+            ServerPlayer sender = s.sender;
+            if (sender.isRemoved() || s.ticksLeft <= 0) {
+                it.remove();
+                continue;
+            }
+            int elapsed = DANCE_TICKS - s.ticksLeft;
+            s.ticksLeft--;
+            if (elapsed % 2 != 0) continue;
+
+            ServerLevel level = (ServerLevel) sender.level();
+            float yaw = sender.getYRot();
+            Vec3 forward = new Vec3(-Mth.sin(yaw * Mth.DEG_TO_RAD), 0, Mth.cos(yaw * Mth.DEG_TO_RAD));
+            Vec3 right = rightVector(yaw);
+
+            // Пульсация в такт
+            double pulse = 1.0 + 0.12 * Math.sin(elapsed * Math.PI / BEAT);
+            double px = 0.38 * pulse;
+            double bob = 0.15 * Math.abs(Math.sin(elapsed * Math.PI / BEAT));
+
+            Vec3 center = sender.position().add(forward.scale(6.5)).add(0, 1.2 + bob, 0);
+            float hue = (elapsed * 0.012f) % 1f;
+
+            drawRainbowDigit(level, SIX, center.add(right.scale(-1.6)), right, px, hue);
+            drawRainbowDigit(level, SEVEN, center.add(right.scale(1.6)), right, px, hue + 0.15f);
+        }
+    }
+
+    /** Вправо от взгляда игрока с углом yaw (градусы). */
+    private static Vec3 rightVector(float yaw) {
+        float r = yaw * Mth.DEG_TO_RAD;
+        return new Vec3(-Mth.cos(r), 0, -Mth.sin(r));
+    }
+
+    private void drawRainbowDigit(ServerLevel level, String[] glyph, Vec3 origin, Vec3 right,
+                                  double px, float hueBase) {
+        for (int r = 0; r < glyph.length; r++) {
+            for (int c = 0; c < 5; c++) {
+                if (glyph[r].charAt(c) != '#') continue;
+                double u = (c - 2) * px;
+                double v = (glyph.length - 1 - r) * px;
+                float hue = (hueBase + (c + r) * 0.035f) % 1f;
+                int rgb = Mth.hsvToRgb(hue, 0.85f, 1.0f);
+                float cr = ((rgb >> 16) & 255) / 255f;
+                float cg = ((rgb >> 8) & 255) / 255f;
+                float cb = (rgb & 255) / 255f;
+                level.sendParticles(new DustParticleOptions(new Vector3f(cr, cg, cb), 1.7f),
+                    origin.x + right.x * u, origin.y + v, origin.z + right.z * u,
+                    1, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    private void drawDigit(ServerLevel level, String[] glyph, Vec3 origin, Vec3 right, double px,
+                           float unused, float cr, float cg, float cb) {
+        for (int r = 0; r < glyph.length; r++) {
+            for (int c = 0; c < 5; c++) {
+                if (glyph[r].charAt(c) != '#') continue;
+                double u = (c - 2) * px;
+                double v = (glyph.length - 1 - r) * px;
+                level.sendParticles(new DustParticleOptions(new Vector3f(cr, cg, cb), 0.8f),
+                    origin.x + right.x * u, origin.y + v, origin.z + right.z * u,
+                    1, 0, 0, 0, 0);
+            }
         }
     }
 
