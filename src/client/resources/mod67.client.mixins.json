@@ -6,7 +6,9 @@
 		"LivingEntityRenderStateMixin",
 		"LivingEntityRendererMixin",
 		"QuadrupedModelMixin",
-		"HumanoidModelMixin"
+		"HumanoidModelMixin",
+		"ZombieModelMixin",
+		"SkeletonModelMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

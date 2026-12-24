@@ -16,12 +16,3 @@ jobs:
         with:
           name: mod-jar
           path: build/libs/*.jar
-      - name: diag
-        if: always()
-        continue-on-error: true
-        run: |
-          CP=$(find / -name '*.jar' -size +4M \( -path '*minecraft*' -o -path '*loom-cache*' \) -not -path '*sources*' 2>/dev/null | tr '\n' ':')
-          j() { echo "##### $1"; javap -p -cp "$CP" "$1" 2>&1 | grep -E "$2" || true; }
-          j net.minecraft.client.model.monster.zombie.AbstractZombieModel "class |setupAnim"
-          j net.minecraft.client.model.monster.zombie.ZombieModel "class |setupAnim"
-          j net.minecraft.client.model.monster.skeleton.SkeletonModel "class |setupAnim"
