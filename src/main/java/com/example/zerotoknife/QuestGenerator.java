@@ -9,6 +9,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -42,7 +45,11 @@ import java.util.stream.Stream;
 public final class QuestGenerator {
     public static final String PACK_NAME = "zero_to_knife_quests";
     private static final String NS = ZeroToKnife.MODID;
-    private static final int MAX_ITEMS_PER_MOD = 400;
+    private static final int MAX_ITEMS_PER_MOD = 80;
+    private static final int MAX_ITEMS_TOTAL = 1500;
+    private static final int MAX_MOBS_PER_MOD = 15;
+    private static final int MAX_MOBS_TOTAL = 300;
+    private static final int MAX_RANKS = 10;
     private static final int INF = Integer.MAX_VALUE / 2;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 
@@ -63,9 +70,20 @@ public final class QuestGenerator {
 
     /** Подпись набора модов: если изменилась, квесты строятся заново. */
     public static String signature() {
-        return String.join(",", installedMods().keySet())
+        return "v2|" + String.join(",", installedMods().keySet())
             + "|" + BuiltInRegistries.ITEM.size() + "|" + BuiltInRegistries.ENTITY_TYPE.size();
     }
+
+    private record ItemQ(Item item, String modId, String modName, int tier, ResourceLocation id) {}
+    private record MobQ(EntityType<?> type, String modId, String modName, double hp, ResourceLocation id) {}
+
+    private static final String[] RANK_NAMES = {"Бомж", "Бродяга", "Подсобник", "Работяга", "Мастеровой",
+        "Умелец", "Мастер", "Эксперт", "Легенда", "Нож"};
+    private static final String[] RANK_COLORS = {"gray", "white", "green", "dark_green", "aqua",
+        "blue", "gold", "red", "light_purple", "dark_red"};
+    private static final String[] RANK_ICONS = {"minecraft:stick", "minecraft:flint", "minecraft:wooden_pickaxe",
+        "minecraft:stone_pickaxe", "minecraft:iron_pickaxe", "minecraft:gold_ingot", "minecraft:diamond_pickaxe",
+        "minecraft:netherite_ingot", "minecraft:nether_star", "minecraft:netherite_sword"};
 
     public static Result generate(MinecraftServer server, Path packDir) throws IOException {
         deleteRecursively(packDir);
@@ -76,7 +94,7 @@ public final class QuestGenerator {
         RegistryAccess access = server.registryAccess();
         Map<String, String> mods = installedMods();
 
-        // ---- рецепты: кто из чего делается ----
+        // ---- рецепты ----
         Map<Item, List<Recipe<?>>> byResult = new HashMap<>();
         for (RecipeHolder<?> holder : server.getRecipeManager().getRecipes()) {
             try {
@@ -85,13 +103,11 @@ public final class QuestGenerator {
                 if (res.isEmpty()) continue;
                 byResult.computeIfAbsent(res.getItem(), k -> new ArrayList<>()).add(r);
             } catch (Exception ignored) {
-                // странные рецепты других модов пропускаем
             }
         }
 
-        // ---- уровни сложности ----
+        // ---- уровни сложности предметов ----
         Map<Item, Integer> tier = new HashMap<>();
-        Map<Item, Recipe<?>> best = new HashMap<>();
         for (Item it : BuiltInRegistries.ITEM) {
             tier.put(it, byResult.containsKey(it) ? INF : 0);
         }
@@ -117,7 +133,6 @@ public final class QuestGenerator {
                     if (cand < cur) {
                         cur = cand;
                         tier.put(item, cur);
-                        best.put(item, r);
                         changed = true;
                     }
                 }
@@ -128,93 +143,116 @@ public final class QuestGenerator {
             if (e.getValue() >= INF) e.setValue(0);
         }
 
-        // ---- по каждому моду ----
-        int totalQuests = 0;
-        int modsWithQuests = 0;
+        // ---- собираем кандидатов со всех модов ----
+        List<ItemQ> items = new ArrayList<>();
+        List<MobQ> mobs = new ArrayList<>();
+        Set<String> activeMods = new HashSet<>();
         for (Map.Entry<String, String> mod : mods.entrySet()) {
             String modId = mod.getKey();
-            String modName = mod.getValue();
-
-            List<Item> items = new ArrayList<>();
+            List<ItemQ> mi = new ArrayList<>();
             for (Item it : BuiltInRegistries.ITEM) {
-                if (it == Items.AIR) continue;
-                if (!BuiltInRegistries.ITEM.getKey(it).getNamespace().equals(modId)) continue;
-                items.add(it);
+                if (it == Items.AIR || it instanceof SpawnEggItem) continue;
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(it);
+                if (!id.getNamespace().equals(modId)) continue;
+                mi.add(new ItemQ(it, modId, mod.getValue(), tier.getOrDefault(it, 0), id));
             }
-            items.sort(Comparator
-                .comparingInt((Item i) -> tier.getOrDefault(i, 0))
-                .thenComparing(i -> BuiltInRegistries.ITEM.getKey(i).getPath()));
-            items = sample(items, MAX_ITEMS_PER_MOD);
+            mi.sort(Comparator.comparingInt(ItemQ::tier).thenComparing(q -> q.id().getPath()));
+            mi = sample(mi, MAX_ITEMS_PER_MOD);
 
-            List<EntityType<?>> mobs = new ArrayList<>();
+            List<MobQ> mm = new ArrayList<>();
             for (EntityType<?> t : BuiltInRegistries.ENTITY_TYPE) {
-                if (!BuiltInRegistries.ENTITY_TYPE.getKey(t).getNamespace().equals(modId)) continue;
+                ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(t);
+                if (!id.getNamespace().equals(modId)) continue;
                 if (t.getCategory() == MobCategory.MISC) continue;
-                mobs.add(t);
+                mm.add(new MobQ(t, modId, mod.getValue(), maxHealth(t), id));
             }
+            mm.sort(Comparator.comparingDouble(MobQ::hp).thenComparing(q -> q.id().getPath()));
+            mm = sample(mm, MAX_MOBS_PER_MOD);
 
-            if (items.isEmpty() && mobs.isEmpty()) continue;
-            modsWithQuests++;
+            if (!mi.isEmpty() || !mm.isEmpty()) activeMods.add(modId);
+            items.addAll(mi);
+            mobs.addAll(mm);
+        }
+        items.sort(Comparator.comparingInt(ItemQ::tier)
+            .thenComparing(ItemQ::modId).thenComparing(q -> q.id().getPath()));
+        items = sample(items, MAX_ITEMS_TOTAL);
+        mobs.sort(Comparator.comparingDouble(MobQ::hp).thenComparing(MobQ::modId).thenComparing(q -> q.id().getPath()));
+        mobs = sample(mobs, MAX_MOBS_TOTAL);
 
-            int maxTier = 0;
-            for (Item i : items) maxTier = Math.max(maxTier, tier.getOrDefault(i, 0));
-            Set<Item> selected = new HashSet<>(items);
+        // ---- ранги ----
+        int ranks = Math.max(1, Math.min(MAX_RANKS, Math.max(items.size() / 6, mobs.isEmpty() ? 1 : 3)));
+        List<List<ItemQ>> byRank = new ArrayList<>();
+        for (int i = 0; i < ranks; i++) byRank.add(new ArrayList<>());
+        for (int i = 0; i < items.size(); i++) {
+            byRank.get(Math.min(ranks - 1, (int) ((long) i * ranks / Math.max(1, items.size())))).add(items.get(i));
+        }
 
-            // корневая вкладка мода
-            Item iconItem = items.isEmpty() ? Items.IRON_SWORD : items.get(items.size() - 1);
-            writeAdv(packDir, modId, "root", rootJson(modName, iconItem));
-            totalQuests++;
+        int total = 0;
+        // корень
+        writeAdv(packDir, "root", rootJson());
+        total++;
 
-            int step = 0;
-            for (Item item : items) {
-                step++;
-                int t = tier.getOrDefault(item, 0);
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+        // цепочка рангов
+        for (int r = 0; r < ranks; r++) {
+            String parent = r == 0 ? "root" : "m_" + (r - 1);
+            writeAdv(packDir, "m_" + r, milestoneJson(parent, r, ranks, byRank.get(r)));
+            total++;
+        }
 
-                String parent = "root";
-                Recipe<?> r = best.get(item);
-                if (r != null) {
-                    Item parentItem = null;
-                    int parentTier = -1;
-                    for (Ingredient ing : ingredientsOf(r)) {
-                        for (ItemStack s : ing.getItems()) {
-                            Item a = s.getItem();
-                            int at = tier.getOrDefault(a, 0);
-                            if (selected.contains(a) && at < t && at > parentTier) {
-                                parentItem = a;
-                                parentTier = at;
-                            }
-                        }
-                    }
-                    if (parentItem != null) parent = itemAdvName(parentItem);
-                }
-
-                String frame = "task";
-                if (maxTier > 0 && t >= maxTier) frame = "challenge";
-                else if (maxTier > 2 && t * 3 >= maxTier * 2) frame = "goal";
-
-                writeAdv(packDir, modId, itemAdvName(item),
-                    itemJson(modId, parent, id, item, frame, t, maxTier, step, items.size()));
-                totalQuests++;
-            }
-
-            for (EntityType<?> type : mobs) {
-                writeAdv(packDir, modId, "k_" + BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath().replace('/', '_'),
-                    mobJson(modId, type));
-                totalQuests++;
+        // предметы
+        for (int r = 0; r < ranks; r++) {
+            for (ItemQ q : byRank.get(r)) {
+                writeAdv(packDir, "i/" + q.modId() + "/" + flat(q.id()), itemJson(q, r, ranks));
+                total++;
             }
         }
-        return new Result(modsWithQuests, totalQuests);
+
+        // мобы
+        for (MobQ q : mobs) {
+            int r = mobRank(q.hp(), ranks);
+            writeAdv(packDir, "k/" + q.modId() + "/" + flat(q.id()), mobJson(q, r, ranks));
+            total++;
+        }
+        return new Result(activeMods.size(), total);
+    }
+
+    private static double maxHealth(EntityType<?> type) {
+        try {
+            @SuppressWarnings("unchecked")
+            EntityType<? extends LivingEntity> le = (EntityType<? extends LivingEntity>) type;
+            if (!DefaultAttributes.hasSupplier(le)) return 20;
+            return DefaultAttributes.getSupplier(le).getBaseValue(Attributes.MAX_HEALTH);
+        } catch (Throwable t) {
+            return 20;
+        }
+    }
+
+    private static int mobRank(double hp, int ranks) {
+        double score = Math.log(Math.max(1, hp) + 1) / Math.log(2);
+        int r = (int) Math.floor((score - 2.0) / 8.0 * ranks);
+        return Math.max(0, Math.min(ranks - 1, r));
+    }
+
+    private static int nameIdx(int rank, int ranks) {
+        if (ranks <= 1) return 0;
+        return (int) Math.round(rank * 9.0 / (ranks - 1));
+    }
+
+    private static String frameFor(int rank, int ranks) {
+        double f = ranks <= 1 ? 0 : (double) rank / (ranks - 1);
+        if (f >= 0.85) return "challenge";
+        if (f >= 0.6) return "goal";
+        return "task";
     }
 
     // ---------- JSON ----------
 
-    private static JsonObject rootJson(String modName, Item icon) {
+    private static JsonObject rootJson() {
         JsonObject display = new JsonObject();
-        display.add("icon", iconJson(BuiltInRegistries.ITEM.getKey(icon)));
-        display.add("title", text(modName));
-        display.add("description", text("От бомжа до ножа: все предметы и мобы мода, от простого к сложному"));
-        display.addProperty("background", "minecraft:textures/gui/advancements/backgrounds/stone.png");
+        display.add("icon", iconJson("minecraft:stick"));
+        display.add("title", colored("От бомжа до ножа", "gold"));
+        display.add("description", text("Единое дерево заданий по всем твоим модам: от простого к сложному"));
+        display.addProperty("background", NS + ":textures/gui/advancements/bg.png");
         display.addProperty("frame", "task");
         display.addProperty("show_toast", false);
         display.addProperty("announce_to_chat", false);
@@ -230,55 +268,85 @@ public final class QuestGenerator {
         return root;
     }
 
-    private static JsonObject itemJson(String modId, String parent, ResourceLocation id, Item item,
-                                       String frame, int tier, int maxTier, int step, int total) {
+    private static JsonObject milestoneJson(String parent, int rank, int ranks, List<ItemQ> bucket) {
+        int ni = nameIdx(rank, ranks);
         JsonObject display = new JsonObject();
-        display.add("icon", iconJson(id));
-        JsonObject title = new JsonObject();
-        title.addProperty("translate", item.getDescriptionId());
-        display.add("title", title);
-        display.add("description", text("Получи этот предмет (уровень " + tier + " из " + maxTier + ", шаг " + step + " из " + total + ")"));
-        display.addProperty("frame", frame);
+        display.add("icon", iconJson(RANK_ICONS[ni]));
+        display.add("title", colored("Ранг: " + RANK_NAMES[ni], RANK_COLORS[ni]));
+        display.add("description", text("Этап " + (rank + 1) + " из " + ranks + ". Получи любой предмет этого ранга"));
+        display.addProperty("frame", rank == ranks - 1 ? "challenge" : "goal");
         display.addProperty("show_toast", true);
-        display.addProperty("announce_to_chat", false);
+        display.addProperty("announce_to_chat", rank == ranks - 1);
 
-        JsonObject entry = new JsonObject();
-        entry.addProperty("items", id.toString());
-        JsonArray items = new JsonArray();
-        items.add(entry);
-        JsonObject conditions = new JsonObject();
-        conditions.add("items", items);
-        JsonObject has = new JsonObject();
-        has.addProperty("trigger", "minecraft:inventory_changed");
-        has.add("conditions", conditions);
         JsonObject criteria = new JsonObject();
-        criteria.add("has", has);
+        JsonArray group = new JsonArray();
+        List<ItemQ> pick = sample(bucket, 12);
+        int n = 0;
+        for (ItemQ q : pick) {
+            String name = "c" + n++;
+            criteria.add(name, hasItem(q.id().toString()));
+            group.add(name);
+        }
+        if (n == 0) {
+            JsonObject auto = new JsonObject();
+            auto.addProperty("trigger", "minecraft:tick");
+            criteria.add("auto", auto);
+        }
 
         JsonObject adv = new JsonObject();
-        adv.addProperty("parent", NS + ":" + modId + "/" + parent);
+        adv.addProperty("parent", NS + ":" + parent);
+        adv.add("display", display);
+        adv.add("criteria", criteria);
+        if (n > 0) {
+            JsonArray req = new JsonArray();
+            req.add(group);
+            adv.add("requirements", req);
+        }
+        return adv;
+    }
+
+    private static JsonObject itemJson(ItemQ q, int rank, int ranks) {
+        int ni = nameIdx(rank, ranks);
+        String frame = frameFor(rank, ranks);
+        JsonObject display = new JsonObject();
+        display.add("icon", iconJson(q.id().toString()));
+        JsonObject title = new JsonObject();
+        title.addProperty("translate", q.item().getDescriptionId());
+        title.addProperty("color", RANK_COLORS[ni]);
+        display.add("title", title);
+        display.add("description", describe("Получи предмет", q.modName(), RANK_NAMES[ni], RANK_COLORS[ni]));
+        display.addProperty("frame", frame);
+        display.addProperty("show_toast", !frame.equals("task"));
+        display.addProperty("announce_to_chat", false);
+
+        JsonObject criteria = new JsonObject();
+        criteria.add("has", hasItem(q.id().toString()));
+
+        JsonObject adv = new JsonObject();
+        adv.addProperty("parent", NS + ":m_" + rank);
         adv.add("display", display);
         adv.add("criteria", criteria);
         return adv;
     }
 
-    private static JsonObject mobJson(String modId, EntityType<?> type) {
-        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
-        SpawnEggItem egg = SpawnEggItem.byId(type);
-        ResourceLocation iconId = egg != null ? BuiltInRegistries.ITEM.getKey(egg)
-            : BuiltInRegistries.ITEM.getKey(Items.IRON_SWORD);
+    private static JsonObject mobJson(MobQ q, int rank, int ranks) {
+        int ni = nameIdx(rank, ranks);
+        SpawnEggItem egg = SpawnEggItem.byId(q.type());
+        String iconId = egg != null ? BuiltInRegistries.ITEM.getKey(egg).toString() : "minecraft:iron_sword";
 
         JsonObject display = new JsonObject();
         display.add("icon", iconJson(iconId));
         JsonObject title = new JsonObject();
-        title.addProperty("translate", type.getDescriptionId());
+        title.addProperty("translate", q.type().getDescriptionId());
+        title.addProperty("color", RANK_COLORS[ni]);
         display.add("title", title);
-        display.add("description", text("Победи этого моба"));
-        display.addProperty("frame", "goal");
+        display.add("description", describe("Победи моба", q.modName(), RANK_NAMES[ni], RANK_COLORS[ni]));
+        display.addProperty("frame", rank >= ranks - 2 ? "challenge" : "goal");
         display.addProperty("show_toast", true);
         display.addProperty("announce_to_chat", false);
 
         JsonObject predicate = new JsonObject();
-        predicate.addProperty("type", id.toString());
+        predicate.addProperty("type", q.id().toString());
         JsonObject cond = new JsonObject();
         cond.addProperty("condition", "minecraft:entity_properties");
         cond.addProperty("entity", "this");
@@ -294,15 +362,37 @@ public final class QuestGenerator {
         criteria.add("kill", kill);
 
         JsonObject adv = new JsonObject();
-        adv.addProperty("parent", NS + ":" + modId + "/root");
+        adv.addProperty("parent", NS + ":m_" + rank);
         adv.add("display", display);
         adv.add("criteria", criteria);
         return adv;
     }
 
-    private static JsonObject iconJson(ResourceLocation id) {
+    private static JsonObject hasItem(String itemId) {
+        JsonObject entry = new JsonObject();
+        entry.addProperty("items", itemId);
+        JsonArray arr = new JsonArray();
+        arr.add(entry);
+        JsonObject conditions = new JsonObject();
+        conditions.add("items", arr);
+        JsonObject has = new JsonObject();
+        has.addProperty("trigger", "minecraft:inventory_changed");
+        has.add("conditions", conditions);
+        return has;
+    }
+
+    private static JsonArray describe(String action, String modName, String rankName, String rankColor) {
+        JsonArray a = new JsonArray();
+        a.add(colored(action + " · ", "gray"));
+        a.add(colored(modName, "white"));
+        a.add(colored(" · ранг ", "gray"));
+        a.add(colored(rankName, rankColor));
+        return a;
+    }
+
+    private static JsonObject iconJson(String id) {
         JsonObject icon = new JsonObject();
-        icon.addProperty("id", id.toString());
+        icon.addProperty("id", id);
         return icon;
     }
 
@@ -312,10 +402,16 @@ public final class QuestGenerator {
         return o;
     }
 
+    private static JsonObject colored(String s, String color) {
+        JsonObject o = text(s);
+        o.addProperty("color", color);
+        return o;
+    }
+
     // ---------- вспомогательное ----------
 
-    private static String itemAdvName(Item item) {
-        return "i_" + BuiltInRegistries.ITEM.getKey(item).getPath().replace('/', '_');
+    private static String flat(ResourceLocation id) {
+        return id.getPath().replace('/', '_');
     }
 
     private static List<Ingredient> ingredientsOf(Recipe<?> r) {
@@ -326,10 +422,11 @@ public final class QuestGenerator {
         }
     }
 
-    /** Если предметов слишком много, берём равномерно по сложности и всегда оставляем самые сложные. */
-    private static List<Item> sample(List<Item> sorted, int max) {
+    /** Если элементов слишком много, берём равномерно и всегда оставляем последние (самые сложные). */
+    private static <T> List<T> sample(List<T> sorted, int max) {
         if (sorted.size() <= max) return sorted;
-        List<Item> out = new ArrayList<>(max);
+        if (max <= 1) return new ArrayList<>(sorted.subList(sorted.size() - 1, sorted.size()));
+        List<T> out = new ArrayList<>(max);
         double step = (double) (sorted.size() - 1) / (max - 1);
         int last = -1;
         for (int i = 0; i < max; i++) {
@@ -340,8 +437,8 @@ public final class QuestGenerator {
         return out;
     }
 
-    private static void writeAdv(Path packDir, String modId, String name, JsonObject json) throws IOException {
-        Path file = packDir.resolve("data").resolve(NS).resolve("advancement").resolve(modId).resolve(name + ".json");
+    private static void writeAdv(Path packDir, String name, JsonObject json) throws IOException {
+        Path file = packDir.resolve("data").resolve(NS).resolve("advancement").resolve(name + ".json");
         Files.createDirectories(file.getParent());
         Files.writeString(file, GSON.toJson(json), StandardCharsets.UTF_8);
     }
