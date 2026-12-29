@@ -10,35 +10,65 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 
 @EventBusSubscriber(modid = ZeroToKnife.MODID)
 public class QuestEvents {
-    private static String pendingMessage = null;
-
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
+        MinecraftServer server = event.getServer();
         try {
-            run(event.getServer(), false);
-        } catch (Exception e) {
+            QuestManager.rebuild(server);
+        } catch (Throwable e) {
             System.err.println("[zero_to_knife] Не удалось создать квесты: " + e);
             e.printStackTrace();
+        }
+        removeOldDatapack(server);
+    }
+
+    /** Убираем датапак со старой версии мода (ванильные достижения больше не используются). */
+    private static void removeOldDatapack(MinecraftServer server) {
+        try {
+            Path dir = server.getWorldPath(LevelResource.DATAPACK_DIR).resolve("zero_to_knife_quests");
+            if (!Files.exists(dir)) return;
+            try (Stream<Path> walk = Files.walk(dir)) {
+                for (Path p : (Iterable<Path>) walk.sorted(Comparator.reverseOrder())::iterator) Files.delete(p);
+            }
+            PackRepository repo = server.getPackRepository();
+            repo.reload();
+            List<String> selected = new ArrayList<>(repo.getSelectedIds());
+            selected.remove("file/zero_to_knife_quests");
+            server.reloadResources(selected);
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[zero_to_knife] Не удалось убрать старый датапак: " + e);
         }
     }
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (pendingMessage != null && event.getEntity() instanceof ServerPlayer player) {
-            player.sendSystemMessage(Component.literal(pendingMessage));
-            pendingMessage = null;
+        if (event.getEntity() instanceof ServerPlayer p) QuestNet.sendAll(p);
+    }
+
+    @SubscribeEvent
+    public static void onTick(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer p && p.tickCount % 20 == 0) QuestManager.scan(p);
+    }
+
+    @SubscribeEvent
+    public static void onDeath(LivingDeathEvent event) {
+        if (event.getSource().getEntity() instanceof ServerPlayer p) {
+            QuestManager.killed(p, event.getEntity().getType());
         }
     }
 
@@ -49,42 +79,12 @@ public class QuestEvents {
                 .requires(src -> src.hasPermission(2))
                 .then(Commands.literal("regenerate").executes(ctx -> {
                     MinecraftServer server = ctx.getSource().getServer();
-                    try {
-                        QuestGenerator.Result r = run(server, true);
-                        ctx.getSource().sendSuccess(() -> Component.literal(
-                            "Квесты пересозданы: " + r.quests() + " заданий по " + r.mods() + " модам"), true);
-                    } catch (Exception e) {
-                        ctx.getSource().sendFailure(Component.literal("Ошибка: " + e));
-                    }
+                    QuestManager.rebuild(server);
+                    for (ServerPlayer p : server.getPlayerList().getPlayers()) QuestNet.sendAll(p);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                        "Квесты пересозданы: " + QuestManager.quests.size() + " заданий"), true);
                     return Command.SINGLE_SUCCESS;
                 }))
         );
-    }
-
-    /** Создаёт датапак с квестами для этого мира (или пересоздаёт, если набор модов изменился). */
-    static QuestGenerator.Result run(MinecraftServer server, boolean force) throws IOException {
-        Path packDir = server.getWorldPath(LevelResource.DATAPACK_DIR).resolve(QuestGenerator.PACK_NAME);
-        Path state = server.getWorldPath(LevelResource.ROOT).resolve("zero_to_knife.state");
-        String signature = QuestGenerator.signature();
-
-        if (!force && Files.exists(packDir) && Files.exists(state)
-            && Files.readString(state, StandardCharsets.UTF_8).trim().equals(signature)) {
-            return null; // для этого мира всё уже построено
-        }
-
-        QuestGenerator.Result result = QuestGenerator.generate(server, packDir);
-        Files.writeString(state, signature, StandardCharsets.UTF_8);
-
-        // Включаем датапак и перезагружаем ресурсы, чтобы достижения появились сразу
-        PackRepository repo = server.getPackRepository();
-        repo.reload();
-        List<String> selected = new ArrayList<>(repo.getSelectedIds());
-        String id = "file/" + QuestGenerator.PACK_NAME;
-        if (!selected.contains(id)) selected.add(id);
-        server.reloadResources(selected);
-
-        pendingMessage = "§6[От бомжа до ножа]§r Создано " + result.quests() + " заданий по "
-            + result.mods() + " модам. Открой окно достижений (клавиша L).";
-        return result;
     }
 }
