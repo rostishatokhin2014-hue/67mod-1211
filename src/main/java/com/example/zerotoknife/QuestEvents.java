@@ -57,7 +57,13 @@ public class QuestEvents {
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer p) QuestNet.sendAll(p);
+        if (event.getEntity() instanceof ServerPlayer p) {
+            if (QuestManager.quests.isEmpty() && QuestManager.error == null) QuestManager.rebuild(p.server);
+            QuestNet.sendAll(p);
+            p.sendSystemMessage(Component.literal(QuestManager.quests.isEmpty()
+                ? "§6[Квесты]§r §cне созданы: " + QuestManager.error
+                : "§6[Квесты]§r Создано заданий: " + QuestManager.quests.size() + ". Открыть: клавиша K (или L)."));
+        }
     }
 
     @SubscribeEvent

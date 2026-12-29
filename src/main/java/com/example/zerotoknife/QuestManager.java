@@ -27,13 +27,22 @@ import java.util.UUID;
 
 public final class QuestManager {
     public static volatile List<Quest> quests = List.of();
+    public static volatile String error = null;
     private static Map<Item, Integer> itemQuest = new HashMap<>();
     private static Map<EntityType<?>, Integer> mobQuest = new HashMap<>();
 
     private QuestManager() {}
 
     public static void rebuild(MinecraftServer server) {
-        List<Quest> q = QuestGenerator.generate(server);
+        error = null;
+        List<Quest> q;
+        try {
+            q = QuestGenerator.generate(server);
+        } catch (Throwable t) {
+            error = t.toString();
+            t.printStackTrace();
+            q = List.of();
+        }
         Map<Item, Integer> im = new HashMap<>();
         Map<EntityType<?>, Integer> mm = new HashMap<>();
         for (int i = 0; i < q.size(); i++) {
